@@ -71,9 +71,12 @@ func TestReadSelectsTheClassWithoutANamespace(t *testing.T) {
 	if err != nil || class.ID != org.Classes[0].ID || class.Body != "public class Target {}" {
 		t.Errorf("class = %+v, err = %v", class, err)
 	}
-	for name, want := range map[string]bool{"Target": true, "Managed": false, "Missing": false} {
-		if exists, err := source.ClassExists(name); err != nil || exists != want {
-			t.Errorf("ClassExists(%q) = %v, %v", name, exists, err)
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"Target", true}, {"Managed", false}, {"Missing", false}} {
+		if exists, err := source.ClassExists(c.name); err != nil || exists != c.want {
+			t.Errorf("ClassExists(%q) = %v, %v", c.name, exists, err)
 		}
 	}
 	want := []string{
@@ -747,12 +750,16 @@ func TestEvaluateAndRestore(t *testing.T) {
 		t.Errorf("the mutant was not deployed")
 	}
 
+	// A deployment deletes its container in the background, which reads
+	// the fields of the fake org: wait for it before changing them.
+	bed.repository.Wait()
 	org.CompileProblem = func(_ *sfapitest.Class, body string) (string, bool) { return "Missing ';'", body == "broken" }
 	verdict, err = bed.Evaluate("broken", service.NewTestSet("TargetTest.b"))
 	if err != nil || !verdict.NotCompilable || verdict.Detail != "Deployment failed:\n[Target:1:1] Missing ';'" || verdict.Result != nil {
 		t.Errorf("verdict = %+v, err = %v", verdict, err)
 	}
 
+	bed.repository.Wait()
 	org.Fail = func(call string) error {
 		if call == "create ApexClassMember" {
 			return errors.New("UNABLE_TO_LOCK_ROW")
@@ -762,6 +769,7 @@ func TestEvaluateAndRestore(t *testing.T) {
 	if _, err := bed.Evaluate("y", service.NewTestSet("TargetTest.b")); err == nil || err.Error() != "UNABLE_TO_LOCK_ROW" {
 		t.Errorf("err = %v", err)
 	}
+	bed.repository.Wait()
 	org.Fail = nil
 
 	if err := bed.Restore(service.SkipTests); err != nil {
